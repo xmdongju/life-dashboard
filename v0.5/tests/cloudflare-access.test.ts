@@ -53,3 +53,24 @@ test('fails closed when signing keys are unavailable', async () => {
   const validate = loadCloudflareAccess(cfg, async () => new Response('', {status:503}))!;
   assert.equal(await validate(token()), null);
 });
+
+test('central roster denies on revocation even when the Access token is unchanged', async () => {
+  const checkUrl = 'https://auth.example.com/check';
+  const assertion = token({ email: VIEWER });
+  let allowed = true;
+  let checks = 0;
+  const validate = loadCloudflareAccess({ ...cfg, LIFE_CF_VIEWER_CHECK_URL: checkUrl }, async (url, options) => {
+    if (String(url).endsWith('/certs')) return Response.json({ keys: [jwk] });
+    assert.equal(String(url), checkUrl);
+    assert.equal(options?.method, 'POST');
+    assert.equal(JSON.parse(String(options?.body)).token, assertion);
+    checks++;
+    return new Response(null, {status: allowed ? 204 : 403});
+  })!;
+  assert.equal(await validate(assertion), 'viewer');
+  allowed = false;
+  assert.equal(await validate(assertion), null);
+  assert.equal(await validate(token()), 'owner');
+  assert.equal(await validate(token({email: VIEWER}, {}, otherKey)), null);
+  assert.equal(checks, 2);
+});

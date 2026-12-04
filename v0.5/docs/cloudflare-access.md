@@ -28,3 +28,11 @@ existing local login; set it only after the Access and origin settings are ready
 See Cloudflare's [JWT validation guide](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)
 for the issuer and audience settings. Run the verifier tests from this directory
 with Node.js 22.18 or newer: node --test tests/cloudflare-access.test.ts.
+
+To manage viewers in a central roster, set LIFE_CF_VIEWER_CHECK_URL to its HTTPS
+authorization endpoint. The dashboard verifies the Access JWT locally before
+sending it to this endpoint in a JSON POST body with the key "token". Only a 204
+response permits a viewer request; errors and redirects deny access. The
+endpoint must independently verify the signature and exact dashboard audience.
+With this setting, the roster replaces the static viewer email list. Owner
+access still requires a valid dashboard JWT and does not depend on the roster.

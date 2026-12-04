@@ -17,6 +17,10 @@ export function loadCloudflareAccess(env: NodeJS.ProcessEnv = process.env, fetch
   const issuer = env.LIFE_CF_ISSUER ?? '';
   const audience = env.LIFE_CF_AUD ?? '';
   const owner = (env.LIFE_CF_OWNER_EMAIL ?? '').trim().toLowerCase();
+  const checkUrl = env.LIFE_CF_VIEWER_CHECK_URL ? new URL(env.LIFE_CF_VIEWER_CHECK_URL) : null;
+  if (checkUrl && (checkUrl.protocol !== 'https:' || checkUrl.username || checkUrl.password || checkUrl.hash)) {
+    throw new Error('Invalid LIFE_CF_VIEWER_CHECK_URL');
+  }
   const viewers = new Set((env.LIFE_CF_VIEWER_EMAILS ?? '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean));
   if (!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer) || !/^[a-f0-9]{64}$/.test(audience)
     || !emailPattern.test(owner) || [...viewers].some(v => !emailPattern.test(v) || v === owner)) {
@@ -66,11 +70,20 @@ export function loadCloudflareAccess(env: NodeJS.ProcessEnv = process.env, fetch
         || (claim.nbf !== undefined && (typeof claim.nbf !== 'number' || !Number.isSafeInteger(claim.nbf) || claim.nbf > now))
         || typeof claim.email !== 'string') return null;
       const email = claim.email.toLowerCase();
-      const role = email === owner ? 'owner' : viewers.has(email) ? 'viewer' : null;
+      const role = email === owner ? 'owner' : checkUrl || viewers.has(email) ? 'viewer' : null;
       if (!role) return null;
       if (Date.now() >= expires || !cache.has(header.kid)) await refresh();
       const key = Date.now() < expires ? cache.get(header.kid) : undefined;
-      return key && verify('RSA-SHA256', Buffer.from(h + '.' + p), key, Buffer.from(s, 'base64url')) ? role : null;
+      if (!key || !verify('RSA-SHA256', Buffer.from(h + '.' + p), key, Buffer.from(s, 'base64url'))) return null;
+      if (checkUrl && role === 'viewer') {
+        // Check every request so revoking a grant invalidates an already issued Access JWT.
+        const decision = await fetchKeys(checkUrl, {
+          method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(4_000),
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({token: assertion})
+        });
+        if (decision.status !== 204) return null;
+      }
+      return role;
     } catch {
       return null;
     }
